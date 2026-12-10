@@ -13,17 +13,28 @@
     <h1>Konglish <span>Battle</span></h1>
     <p class="muted">What do native speakers actually call it?</p>
 
-    <!-- 1. Join -->
+    <!-- 1. Join: nickname + choose a game -->
     <section id="join" class="card">
       <input id="nickname" maxlength="20" placeholder="Your nickname" autocomplete="off" />
-      <button id="play" class="btn">Play</button>
+      <button class="btn mode" data-mode="konglish">⚔️ Konglish Battle</button>
+
+      <h3 class="section-title">📚 TOPIK vocabulary</h3>
+      <p class="muted small-text">Pick your level. You'll see Korean words from that level and choose the English meaning.</p>
+      <div class="levels">
+        <button class="level" data-mode="topik1"><b>1</b><span>초급</span></button>
+        <button class="level" data-mode="topik2"><b>2</b><span>초급</span></button>
+        <button class="level" data-mode="topik3"><b>3</b><span>중급</span></button>
+        <button class="level" data-mode="topik4"><b>4</b><span>중급</span></button>
+        <button class="level" data-mode="topik5"><b>5</b><span>고급</span></button>
+        <button class="level" data-mode="topik6"><b>6</b><span>고급</span></button>
+      </div>
     </section>
 
     <!-- 2. Quiz -->
     <section id="quiz" class="card" hidden>
-      <div class="meta"><span id="progress">1 / 10</span><span id="score">0 pts</span></div>
+      <div class="meta"><span id="progress">1 / 10</span><span id="mode-tag" class="tag"></span><span id="score">0 pts</span></div>
       <div id="konglish" class="konglish"></div>
-      <p class="muted">In real English, this is…</p>
+      <p id="prompt" class="muted">In real English, this is…</p>
       <div id="choices" class="choices"></div>
       <p id="note" class="note"></p>
     </section>
@@ -35,10 +46,11 @@
       <p id="final-detail" class="muted"></p>
       <p id="best" class="best"></p>
       <button id="retry" class="btn">Try again 🔁</button>
+      <button id="change" class="btn ghost">Choose another game</button>
     </section>
 
     <section id="board-card" class="card" hidden>
-      <h2>🏆 Leaderboard <small id="rank" class="muted"></small></h2>
+      <h2>🏆 <span id="board-title">Leaderboard</span> <small id="rank" class="muted"></small></h2>
       <ol id="board" class="board small"></ol>
     </section>
   </main>
@@ -60,7 +72,14 @@
     }
     const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+    const MODES = {
+      konglish: { label: 'Konglish', prompt: 'In real English, this is…' },
+      ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`topik${n}`,
+        { label: `TOPIK ${n}`, level: n, prompt: 'What does this mean in English?' }])),
+    };
+
     let player = null;
+    let mode = 'konglish';
     let words = [];
     let best = 0;
     let questions = [];
@@ -69,32 +88,58 @@
     let correct = 0;
 
     $('nickname').value = localStorage.getItem('kb-nickname') || '';
-    $('nickname').addEventListener('keydown', (e) => e.key === 'Enter' && $('play').click());
+    $('nickname').addEventListener('keydown', (e) => e.key === 'Enter' && document.querySelector('[data-mode="konglish"]').click());
 
-    $('play').onclick = async () => {
-      const nickname = $('nickname').value.trim().slice(0, 20);
-      if (!nickname) return $('nickname').focus();
-      $('play').disabled = true;
-      banner('');
-      try {
-        const { data, error: wErr } = await sb.from('words').select('*');
-        if (wErr) throw wErr;
-        words = data ?? [];
-        if (!words.length) throw new Error('No words found. Did you run schema.sql?');
+    // Each game (Konglish, TOPIK 1..6) is a new player row, so each has its own leaderboard.
+    document.querySelectorAll('[data-mode]').forEach((btn) => {
+      btn.onclick = async () => {
+        const nickname = $('nickname').value.trim().slice(0, 20);
+        if (!nickname) { banner('Type a nickname first.'); return $('nickname').focus(); }
+        const buttons = document.querySelectorAll('[data-mode]');
+        buttons.forEach((b) => (b.disabled = true));
+        banner('');
+        try {
+          const m = MODES[btn.dataset.mode];
+          let q = sb.from('words').select('*');
+          q = m.level ? q.eq('level', m.level) : q.is('level', null);
+          const { data, error: wErr } = await q;
+          if (wErr) throw wErr;
+          if ((data ?? []).length < 4) throw new Error('Not enough words for this game yet.');
 
-        const { data: p, error: pErr } = await sb.from('players').insert({ nickname }).select('id').single();
-        if (pErr) throw pErr;
+          const { data: p, error: pErr } = await sb.from('players')
+            .insert({ nickname, mode: btn.dataset.mode }).select('id').single();
+          if (pErr) throw pErr;
 
-        localStorage.setItem('kb-nickname', nickname);
-        player = p;
-        $('join').hidden = true;
-        start();
-      } catch (e) {
-        console.error(e);
-        banner(e.message || String(e));
-        $('play').disabled = false;
-      }
+          localStorage.setItem('kb-nickname', nickname);
+          player = p;
+          mode = btn.dataset.mode;
+          words = data;
+          best = 0;
+          seen.clear();
+          $('join').hidden = true;
+          start();
+        } catch (e) {
+          console.error(e);
+          banner(e.message || String(e));
+        } finally {
+          buttons.forEach((b) => (b.disabled = false));
+        }
+      };
+    });
+
+    $('change').onclick = () => {
+      $('done').hidden = true;
+      $('board-card').hidden = true;
+      $('join').hidden = false;
+      window.scrollTo(0, 0);
     };
+
+    // Konglish words have hand-written joke answers. TOPIK words borrow 3 meanings from the same level.
+    function choicesFor(w) {
+      if (w.wrong1 && w.wrong2 && w.wrong3) return shuffle([w.answer, w.wrong1, w.wrong2, w.wrong3]);
+      const others = shuffle([...new Set(words.map((x) => x.answer).filter((a) => a !== w.answer))]);
+      return shuffle([w.answer, ...others.slice(0, 3)]);
+    }
 
     // Words this player has already had. Each retry picks unseen words first, in a fresh random order,
     // and the answer buttons are reshuffled too. Once every word has come up, the cycle starts over.
@@ -113,10 +158,9 @@
     function start() {
       const picked = pickWords();
       picked.forEach((w) => seen.add(w.id));
-      questions = picked.map((w) => ({
-        ...w,
-        choices: shuffle([w.answer, w.wrong1, w.wrong2, w.wrong3]),
-      }));
+      questions = picked.map((w) => ({ ...w, choices: choicesFor(w) }));
+      $('mode-tag').textContent = MODES[mode].label;
+      $('prompt').textContent = MODES[mode].prompt;
       i = 0;
       score = 0;
       correct = 0;
@@ -182,14 +226,15 @@
     let board = null;
     async function showLeaderboard() {
       $('board-card').hidden = false;
-      if (!board) board = watchLeaderboard(sb, $('board'), { meId: () => player.id, onUpdate: updateRank });
+      $('board-title').textContent = `${MODES[mode].label} leaderboard`;
+      if (!board) board = watchLeaderboard(sb, $('board'), { meId: () => player.id, mode: () => mode, onUpdate: updateRank });
       else board.refresh();
     }
 
     async function updateRank({ count, error } = {}) {
       if (error) return;
       const { count: ahead } = await sb.from('players')
-        .select('id', { count: 'exact', head: true }).gt('top', best);
+        .select('id', { count: 'exact', head: true }).eq('mode', mode).gt('top', best);
       $('rank').textContent = `· you're #${(ahead ?? 0) + 1} of ${count}`;
     }
 
