@@ -36,11 +36,17 @@
       <p id="best" class="best"></p>
       <button id="retry" class="btn">Try again 🔁</button>
     </section>
+
+    <section id="board-card" class="card" hidden>
+      <h2>🏆 Leaderboard <small id="rank" class="muted"></small></h2>
+      <ol id="board" class="board small"></ol>
+    </section>
   </main>
 
   <script type="module">
     import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
     import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+    import { watchLeaderboard } from './leaderboard.js';
 
     const ROUNDS = 10;
     const PAUSE_MS = 1400; // time to read the right answer + note
@@ -99,6 +105,7 @@
       score = 0;
       correct = 0;
       $('done').hidden = true;
+      $('board-card').hidden = true;
       $('quiz').hidden = false;
       ask();
     }
@@ -153,6 +160,21 @@
       const newBest = score > best;
       best = Math.max(best, score);
       $('best').textContent = newBest ? `🏆 New personal best!` : `Your best: ${best} pts`;
+      showLeaderboard();
+    }
+
+    let board = null;
+    async function showLeaderboard() {
+      $('board-card').hidden = false;
+      if (!board) board = watchLeaderboard(sb, $('board'), { meId: () => player.id, onUpdate: updateRank });
+      else board.refresh();
+    }
+
+    async function updateRank({ count, error } = {}) {
+      if (error) return;
+      const { count: ahead } = await sb.from('players')
+        .select('id', { count: 'exact', head: true }).gt('top', best);
+      $('rank').textContent = `· you're #${(ahead ?? 0) + 1} of ${count}`;
     }
 
     // Retry: the server keeps your best score on the leaderboard and resets the current round.

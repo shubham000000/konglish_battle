@@ -66,3 +66,9 @@ input:focus { outline: none; border-color: var(--pink); }
 .board li.empty { color: var(--muted); justify-content: center; }
 .board li.empty::before { content: none; }
 .best { font-weight: 700; margin: .4em 0 0; }
+
+/* leaderboard on phones */
+.card h2 small { font-size: .55em; font-weight: 400; }
+.board.small li { font-size: 1.05rem; padding: .5em .8em; text-align: left; }
+.board.small .done { font-size: .75em; }
+.board li.me { outline: 2px solid var(--pink); }
