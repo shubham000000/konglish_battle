@@ -96,8 +96,24 @@
       }
     };
 
+    // Words this player has already had. Each retry picks unseen words first, in a fresh random order,
+    // and the answer buttons are reshuffled too. Once every word has come up, the cycle starts over.
+    const seen = new Set();
+
+    function pickWords() {
+      let fresh = words.filter((w) => !seen.has(w.id));
+      if (fresh.length < ROUNDS) {
+        seen.clear();
+        fresh = shuffle([...fresh]).concat(shuffle(words.filter((w) => !fresh.includes(w))));
+        return fresh.slice(0, ROUNDS);
+      }
+      return shuffle(fresh).slice(0, ROUNDS);
+    }
+
     function start() {
-      questions = shuffle([...words]).slice(0, ROUNDS).map((w) => ({
+      const picked = pickWords();
+      picked.forEach((w) => seen.add(w.id));
+      questions = picked.map((w) => ({
         ...w,
         choices: shuffle([w.answer, w.wrong1, w.wrong2, w.wrong3]),
       }));
