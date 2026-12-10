@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Konglish Battle</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="banner" class="banner" hidden></div>
+
+  <main class="phone">
+    <h1>Konglish <span>Battle</span></h1>
+    <p class="muted">What do native speakers actually call it?</p>
+
+    <!-- 1. Join -->
+    <section id="join" class="card">
+      <input id="nickname" maxlength="20" placeholder="Your nickname" autocomplete="off" />
+      <button id="play" class="btn">Play</button>
+    </section>
+
+    <!-- 2. Quiz -->
+    <section id="quiz" class="card" hidden>
+      <div class="meta"><span id="progress">1 / 10</span><span id="score">0 pts</span></div>
+      <div id="konglish" class="konglish"></div>
+      <p class="muted">In real English, this is…</p>
+      <div id="choices" class="choices"></div>
+      <p id="note" class="note"></p>
+    </section>
+
+    <!-- 3. Done -->
+    <section id="done" class="card" hidden>
+      <h2>You're done! 🎉</h2>
+      <div id="final" class="big-score">0</div>
+      <p id="final-detail" class="muted"></p>
+      <p>Check the big screen for your rank 👀</p>
+    </section>
+  </main>
+
+  <script type="module">
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+    import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+
+    const ROUNDS = 10;
+    const PAUSE_MS = 1400; // time to read the right answer + note
+    const $ = (id) => document.getElementById(id);
+    const banner = (msg) => { $('banner').textContent = msg; $('banner').hidden = !msg; };
+    const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+    if (SUPABASE_URL.includes('YOUR_')) {
+      banner('Put your Supabase URL and anon key in config.js');
+      throw new Error('not configured');
+    }
+    const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    let player = null;
+    let questions = [];
+    let i = 0;
+    let score = 0;
+    let correct = 0;
+
+    $('nickname').value = localStorage.getItem('kb-nickname') || '';
+    $('nickname').addEventListener('keydown', (e) => e.key === 'Enter' && $('play').click());
+
+    $('play').onclick = async () => {
+      const nickname = $('nickname').value.trim().slice(0, 20);
+      if (!nickname) return $('nickname').focus();
+      $('play').disabled = true;
+      banner('');
+      try {
+        const { data: words, error: wErr } = await sb.from('words').select('*');
+        if (wErr) throw wErr;
+        if (!words?.length) throw new Error('No words found. Did you run schema.sql?');
+
+        const { data: p, error: pErr } = await sb.from('players').insert({ nickname }).select('id').single();
+        if (pErr) throw pErr;
+
+        localStorage.setItem('kb-nickname', nickname);
+        player = p;
+        questions = shuffle(words).slice(0, ROUNDS).map((w) => ({
+          ...w,
+          choices: shuffle([w.answer, w.wrong1, w.wrong2, w.wrong3]),
+        }));
+        $('join').hidden = true;
+        $('quiz').hidden = false;
+        ask();
+      } catch (e) {
+        console.error(e);
+        banner(e.message || String(e));
+        $('play').disabled = false;
+      }
+    };
+
+    function ask() {
+      const q = questions[i];
+      $('progress').textContent = `${i + 1} / ${questions.length}`;
+      $('score').textContent = `${score} pts`;
+      $('konglish').textContent = q.konglish;
+      $('note').textContent = '';
+      $('choices').replaceChildren(...q.choices.map((c) => {
+        const b = document.createElement('button');
+        b.className = 'choice';
+        b.textContent = c;
+        b.onclick = () => choose(q, c);
+        return b;
+      }));
+    }
+
+    async function choose(q, choice) {
+      const btns = [...$('choices').children];
+      btns.forEach((b) => {
+        b.disabled = true;
+        if (b.textContent === q.answer) b.classList.add('right');
+        else if (b.textContent === choice) b.classList.add('wrong');
+      });
+
+      // The server checks the answer and updates the score; the big screen hears about it via Realtime.
+      const { data: ok, error } = await sb.rpc('submit_answer', { p_player: player.id, p_word: q.id, p_choice: choice });
+      if (error) {
+        console.error(error);
+        banner(`Couldn't save that answer: ${error.message}`);
+      } else if (ok) {
+        score += 100;
+        correct += 1;
+      }
+      $('score').textContent = `${score} pts`;
+      $('note').textContent = `${ok ? '✅ +100! ' : '❌ '}${q.note ?? ''}`;
+
+      setTimeout(() => {
+        i += 1;
+        if (i < questions.length) ask();
+        else finish();
+      }, PAUSE_MS);
+    }
+
+    function finish() {
+      $('quiz').hidden = true;
+      $('done').hidden = false;
+      $('final').textContent = `${score} pts`;
+      $('final-detail').textContent = `${correct} / ${questions.length} correct`;
+    }
+  </script>
+</body>
+</html>

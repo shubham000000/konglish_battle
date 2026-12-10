@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Konglish Battle · Big screen</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="banner" class="banner" hidden></div>
+
+  <main class="screen">
+    <section class="join">
+      <h1>Konglish <span>Battle</span></h1>
+      <p class="muted" style="font-size:1.6vw">Scan to play: 핸드폰 → ???</p>
+      <canvas id="qr"></canvas>
+      <p id="url" class="url muted"></p>
+    </section>
+
+    <section class="board-wrap">
+      <h2>🏆 Leaderboard <small id="count"></small></h2>
+      <ol id="board" class="board"></ol>
+    </section>
+  </main>
+
+  <script type="module">
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+    import QRCode from 'https://esm.sh/qrcode@1.5.4';
+    import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+
+    const TOP = 10;
+    const $ = (id) => document.getElementById(id);
+    const banner = (msg) => { $('banner').textContent = msg; $('banner').hidden = !msg; };
+
+    // QR code: points at the phone page next to this one. Override with ?url=https://...
+    const joinUrl = new URLSearchParams(location.search).get('url') || new URL('./', location.href).href;
+    $('url').textContent = joinUrl.replace(/^https?:\/\//, '');
+    QRCode.toCanvas($('qr'), joinUrl, { width: 600, margin: 1 }, (err) => err && banner(err.message));
+
+    if (SUPABASE_URL.includes('YOUR_')) {
+      banner('Put your Supabase URL and anon key in config.js');
+      throw new Error('not configured');
+    }
+    const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    let lastScores = {};
+
+    async function refresh() {
+      const [{ data, error }, { count }] = await Promise.all([
+        sb.from('players').select('id, nickname, score, answered')
+          .order('score', { ascending: false }).order('created_at').limit(TOP),
+        sb.from('players').select('id', { count: 'exact', head: true }),
+      ]);
+      if (error) return banner(error.message);
+      banner('');
+      $('count').textContent = `${count ?? 0} playing · live`;
+
+      const board = $('board');
+      if (!data.length) {
+        const li = document.createElement('li');
+        li.className = 'empty';
+        li.textContent = 'Waiting for players… scan the QR code!';
+        return board.replaceChildren(li);
+      }
+      board.replaceChildren(...data.map((p) => {
+        const li = document.createElement('li');
+        const name = document.createElement('span');
+        name.className = 'name';
+        name.textContent = p.nickname;
+        const done = document.createElement('span');
+        done.className = 'done';
+        done.textContent = p.answered >= 10 ? '✔ done' : `${p.answered}/10`;
+        const pts = document.createElement('span');
+        pts.className = 'pts';
+        pts.textContent = p.score;
+        li.append(name, done, pts);
+        if (lastScores[p.id] !== undefined && lastScores[p.id] !== p.score) {
+          li.classList.add('flash');
+          setTimeout(() => li.classList.remove('flash'), 700);
+        }
+        return li;
+      }));
+      lastScores = Object.fromEntries(data.map((p) => [p.id, p.score]));
+    }
+
+    // Many answers can land at once, so batch the refreshes.
+    let pending = null;
+    const queueRefresh = () => { clearTimeout(pending); pending = setTimeout(refresh, 150); };
+
+    refresh();
+    sb.channel('players-feed')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'players' }, queueRefresh)
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') banner('Realtime disconnected. Refresh the page.');
+      });
+  </script>
+</body>
+</html>
