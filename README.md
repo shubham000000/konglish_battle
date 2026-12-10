@@ -4,18 +4,19 @@ Everyone in the room scans a QR code and races to guess what Konglish words like
 
 | Page | Who | What |
 |---|---|---|
-| `/` ([index.html](index.html)) | Phones | Nickname, then 10 multiple-choice questions, then "you're done" |
+| `/` ([index.html](index.html)) | Phones | Nickname, then 10 multiple-choice questions, then score, rank, live leaderboard and **Try again** |
 | `/screen.html` ([screen.html](screen.html)) | Big screen | QR code, plus a leaderboard that updates live through Supabase Realtime |
 
 ## Supabase
 
 - **Postgres:** `words` (Konglish plus 1 right and 3 joke answers) and `players` (nickname, score).
 - **RPC `submit_answer`:** checks the answer on the server and adds 100 points, once per word.
+- **RPC `restart_player`:** starts a new attempt and keeps the player's best score (`top`) on the leaderboard.
 - **Realtime:** every change to `players` is pushed to the big screen.
 
 ## Setup
 
-1. Create a Supabase project. In **SQL Editor**, paste [schema.sql](schema.sql) and click **Run**.
+1. Create a Supabase project. In **SQL Editor**, run [schema.sql](schema.sql), then each file in [migrations/](migrations/) in order (more words, then retry with best score).
 2. From **Project Settings → API**, copy the Project URL and the anon key into [config.js](config.js).
 3. Run it locally: `python3 -m http.server 5173`, then open http://localhost:5173 and http://localhost:5173/screen.html.
 4. Deploy: push to GitHub, then in Vercel choose **Add New → Project**, pick the repo, and set **Framework Preset: Other**.
