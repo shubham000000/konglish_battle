@@ -65,3 +65,4 @@ input:focus { outline: none; border-color: var(--pink); }
 .board li.flash { background: #3d2a55; }
 .board li.empty { color: var(--muted); justify-content: center; }
 .board li.empty::before { content: none; }
+.best { font-weight: 700; margin: .4em 0 0; }

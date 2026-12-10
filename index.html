@@ -33,7 +33,8 @@
       <h2>You're done! 🎉</h2>
       <div id="final" class="big-score">0</div>
       <p id="final-detail" class="muted"></p>
-      <p>Check the big screen for your rank 👀</p>
+      <p id="best" class="best"></p>
+      <button id="retry" class="btn">Try again 🔁</button>
     </section>
   </main>
 
@@ -54,6 +55,8 @@
     const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
     let player = null;
+    let words = [];
+    let best = 0;
     let questions = [];
     let i = 0;
     let score = 0;
@@ -68,28 +71,37 @@
       $('play').disabled = true;
       banner('');
       try {
-        const { data: words, error: wErr } = await sb.from('words').select('*');
+        const { data, error: wErr } = await sb.from('words').select('*');
         if (wErr) throw wErr;
-        if (!words?.length) throw new Error('No words found. Did you run schema.sql?');
+        words = data ?? [];
+        if (!words.length) throw new Error('No words found. Did you run schema.sql?');
 
         const { data: p, error: pErr } = await sb.from('players').insert({ nickname }).select('id').single();
         if (pErr) throw pErr;
 
         localStorage.setItem('kb-nickname', nickname);
         player = p;
-        questions = shuffle(words).slice(0, ROUNDS).map((w) => ({
-          ...w,
-          choices: shuffle([w.answer, w.wrong1, w.wrong2, w.wrong3]),
-        }));
         $('join').hidden = true;
-        $('quiz').hidden = false;
-        ask();
+        start();
       } catch (e) {
         console.error(e);
         banner(e.message || String(e));
         $('play').disabled = false;
       }
     };
+
+    function start() {
+      questions = shuffle([...words]).slice(0, ROUNDS).map((w) => ({
+        ...w,
+        choices: shuffle([w.answer, w.wrong1, w.wrong2, w.wrong3]),
+      }));
+      i = 0;
+      score = 0;
+      correct = 0;
+      $('done').hidden = true;
+      $('quiz').hidden = false;
+      ask();
+    }
 
     function ask() {
       const q = questions[i];
@@ -138,7 +150,20 @@
       $('done').hidden = false;
       $('final').textContent = `${score} pts`;
       $('final-detail').textContent = `${correct} / ${questions.length} correct`;
+      const newBest = score > best;
+      best = Math.max(best, score);
+      $('best').textContent = newBest ? `🏆 New personal best!` : `Your best: ${best} pts`;
     }
+
+    // Retry: the server keeps your best score on the leaderboard and resets the current round.
+    $('retry').onclick = async () => {
+      $('retry').disabled = true;
+      const { error } = await sb.rpc('restart_player', { p_player: player.id });
+      $('retry').disabled = false;
+      if (error) return banner(`Couldn't restart: ${error.message}`);
+      banner('');
+      start();
+    };
   </script>
 </body>
 </html>
