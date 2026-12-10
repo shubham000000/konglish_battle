@@ -33,6 +33,8 @@
     <!-- 2. Quiz -->
     <section id="quiz" class="card" hidden>
       <div class="meta"><span id="progress">1 / 10</span><span id="mode-tag" class="tag"></span><span id="score">0 pts</span></div>
+      <div class="timer"><div id="timer-bar"></div></div>
+      <div id="clock" class="clock">60.0s</div>
       <div id="konglish" class="konglish"></div>
       <p id="prompt" class="muted">In real English, this is…</p>
       <div id="choices" class="choices"></div>
@@ -41,7 +43,7 @@
 
     <!-- 3. Done -->
     <section id="done" class="card" hidden>
-      <h2>You're done! 🎉</h2>
+      <h2 id="done-title">You're done! 🎉</h2>
       <div id="final" class="big-score">0</div>
       <p id="final-detail" class="muted"></p>
       <p id="best" class="best"></p>
@@ -61,7 +63,8 @@
     import { watchLeaderboard } from './leaderboard.js';
 
     const ROUNDS = 10;
-    const PAUSE_MS = 1400; // time to read the right answer + note
+    const PAUSE_MS = 1400; // time to read the right answer + note (the clock is paused meanwhile)
+    const TIME_LIMIT_MS = 60000; // 10 questions in 1 minute
     const $ = (id) => document.getElementById(id);
     const banner = (msg) => { $('banner').textContent = msg; $('banner').hidden = !msg; };
     const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -155,6 +158,56 @@
       return shuffle(fresh).slice(0, ROUNDS);
     }
 
+    // ---------- 60-second round clock ----------
+    let timeLeft = TIME_LIMIT_MS;
+    let running = false;
+    let lastTick = 0;
+    let tickTimer = null;
+    let over = false;
+
+    function clockStart() {
+      timeLeft = TIME_LIMIT_MS;
+      over = false;
+      clearInterval(tickTimer);
+      tickTimer = setInterval(tick, 100);
+      clockResume();
+      renderClock();
+    }
+    function clockPause() {
+      if (!running) return;
+      timeLeft -= performance.now() - lastTick;
+      running = false;
+    }
+    function clockResume() {
+      lastTick = performance.now();
+      running = true;
+    }
+    function clockStop() {
+      clockPause();
+      clearInterval(tickTimer);
+    }
+    function tick() {
+      if (!running) return;
+      const now = performance.now();
+      timeLeft -= now - lastTick;
+      lastTick = now;
+      renderClock();
+      if (timeLeft <= 0) timeUp();
+    }
+    function renderClock() {
+      const t = Math.max(timeLeft, 0);
+      $('clock').textContent = `⏱ ${(t / 1000).toFixed(1)}s`;
+      $('timer-bar').style.transform = `scaleX(${t / TIME_LIMIT_MS})`;
+      const low = t < 10000;
+      $('clock').classList.toggle('low', low);
+      $('timer-bar').classList.toggle('low', low);
+    }
+    function timeUp() {
+      clockStop();
+      [...$('choices').children].forEach((b) => (b.disabled = true));
+      finish(true);
+    }
+
     function start() {
       const picked = pickWords();
       picked.forEach((w) => seen.add(w.id));
@@ -168,6 +221,7 @@
       $('board-card').hidden = true;
       $('quiz').hidden = false;
       ask();
+      clockStart();
     }
 
     function ask() {
@@ -186,6 +240,8 @@
     }
 
     async function choose(q, choice) {
+      if (over) return;
+      clockPause();
       const btns = [...$('choices').children];
       btns.forEach((b) => {
         b.disabled = true;
@@ -206,17 +262,25 @@
       $('note').textContent = `${ok ? '✅ +100! ' : '❌ '}${q.note ?? ''}`;
 
       setTimeout(() => {
+        if (over) return;
         i += 1;
-        if (i < questions.length) ask();
-        else finish();
+        if (i < questions.length) { ask(); clockResume(); }
+        else finish(false);
       }, PAUSE_MS);
     }
 
-    function finish() {
+    function finish(timedOut) {
+      if (over) return;
+      over = true;
+      clockStop();
       $('quiz').hidden = true;
       $('done').hidden = false;
+      $('done-title').textContent = timedOut ? "⏰ Time's up!" : "You're done! 🎉";
       $('final').textContent = `${score} pts`;
-      $('final-detail').textContent = `${correct} / ${questions.length} correct`;
+      const used = ((TIME_LIMIT_MS - Math.max(timeLeft, 0)) / 1000).toFixed(1);
+      $('final-detail').textContent = timedOut
+        ? `${correct} / ${questions.length} correct · answered ${i} of ${questions.length} in 60s`
+        : `${correct} / ${questions.length} correct · finished in ${used}s`;
       const newBest = score > best;
       best = Math.max(best, score);
       $('best').textContent = newBest ? `🏆 New personal best!` : `Your best: ${best} pts`;
